@@ -151,7 +151,9 @@ def load_cash_file(cash_path):
 # =====================================================================
 # DATA PROCESSORS
 # =====================================================================
-def process_itr_data(year, pnl_path, hold_path, sbi_path, intc_path, out_dir, include_fa=True):
+def process_itr_data(year, pnl_path, hold_path, sbi_path, intc_path, out_dir, include_fa=True, include_cg=True):
+    if not include_cg and not include_fa:
+        return None, None
     fa_start_date = pd.Timestamp(year=year, month=1, day=1)
     fa_target_date = pd.Timestamp(year=year, month=12, day=31)
     cg_start_date = pd.Timestamp(year=year, month=4, day=1)
@@ -180,7 +182,7 @@ def process_itr_data(year, pnl_path, hold_path, sbi_path, intc_path, out_dir, in
 
     # --- Capital Gains ---
     cg_out_path = None
-    if 'Quantity' in raw_pnl_df.columns:
+    if include_cg and 'Quantity' in raw_pnl_df.columns:
         cg_pnl = raw_pnl_df.dropna(subset=['Quantity', 'Date Acquired', 'Date Sold']).copy()
         cg_pnl['Date Sold Parsed'] = cg_pnl['Date Sold'].apply(parse_date_for_df)
         cg_pnl['Date Acquired Parsed'] = cg_pnl['Date Acquired'].apply(parse_date_for_df)
@@ -634,6 +636,17 @@ class ITRApp(QWidget):
         row.addWidget(self.year_entry)
         l1.addLayout(row)
 
+        cg_row = QHBoxLayout()
+        cg_lbl = QLabel("Capital Gains (CG) Needed?:")
+        cg_lbl.setMinimumWidth(200)
+        self.cg_combo = QComboBox()
+        self.cg_combo.addItems(["Yes", "No"])
+        self.cg_combo.setCurrentText("Yes")
+        self.cg_combo.currentTextChanged.connect(self.toggle_cg)
+        cg_row.addWidget(cg_lbl)
+        cg_row.addWidget(self.cg_combo)
+        l1.addLayout(cg_row)
+
         fa_row = QHBoxLayout()
         fa_lbl = QLabel("Foreign Assets (A3) Needed?:")
         fa_lbl.setMinimumWidth(200)
@@ -645,7 +658,7 @@ class ITRApp(QWidget):
         fa_row.addWidget(self.fa_combo)
         l1.addLayout(fa_row)
 
-        self.pnl_entry, _ = self.add_file_row(l1, "P&L Excel File:")
+        self.pnl_entry, self.pnl_btn = self.add_file_row(l1, "P&L Excel File:")
         self.hold_entry, self.hold_btn = self.add_file_row(l1, "Holdings Excel File:")
         g1.setLayout(l1)
         main_layout.addWidget(g1)
@@ -752,6 +765,9 @@ class ITRApp(QWidget):
         if dname:
             entry_widget.setText(dname)
 
+    def toggle_cg(self):
+        self._update_pnl_enabled()
+
     def toggle_fa(self):
         fa_needed = (self.fa_combo.currentText() == "Yes")
         self.hold_entry.setEnabled(fa_needed)
@@ -761,6 +777,12 @@ class ITRApp(QWidget):
         if not fa_needed:
             self.a2_checkbox.setChecked(False)
         self.a2_checkbox.setEnabled(fa_needed)
+        self._update_pnl_enabled()
+
+    def _update_pnl_enabled(self):
+        pnl_needed = (self.cg_combo.currentText() == "Yes") or (self.fa_combo.currentText() == "Yes")
+        self.pnl_entry.setEnabled(pnl_needed)
+        self.pnl_btn.setEnabled(pnl_needed)
 
     def toggle_a2(self):
         is_checked = self.a2_checkbox.isChecked()
@@ -774,6 +796,7 @@ class ITRApp(QWidget):
         
     def reset_fields(self):
         self.year_entry.clear()
+        self.cg_combo.setCurrentText("Yes")
         self.fa_combo.setCurrentText("Yes")
         self.pnl_entry.clear()
         self.hold_entry.clear()
@@ -793,17 +816,25 @@ class ITRApp(QWidget):
         sbi = self.sbi_entry.text().strip()
         out_dir = self.out_dir_entry.text().strip() or os.getcwd()
 
+        include_cg = (self.cg_combo.currentText() == "Yes")
         include_fa = (self.fa_combo.currentText() == "Yes")
 
         if not re.match(r'^\d{4}-\d{4}$', year_str):
             QMessageBox.warning(self, "Invalid Year Format", "Please enter the Target Year in the exact format YYYY-YYYY (e.g., 2026-2027).")
             return
 
+        if not include_cg and not include_fa and not self.div_checkbox.isChecked():
+            QMessageBox.warning(self, "Nothing Selected", "Please select at least one report (CG, FA, or Dividend).")
+            return
+
         if include_fa and not all([pnl, hold, intc, sbi]):
             QMessageBox.warning(self, "Missing Information", "Please ensure all mandatory base files and rate files are selected.")
             return
-        elif not include_fa and not all([pnl, sbi]):
+        elif include_cg and not include_fa and not all([pnl, sbi]):
             QMessageBox.warning(self, "Missing Information", "Please ensure P&L Excel File and SBI Rates CSV are selected.")
+            return
+        elif not include_cg and not include_fa and not sbi:
+            QMessageBox.warning(self, "Missing Information", "Please ensure SBI Rates CSV is selected.")
             return
 
         if include_fa and self.a2_checkbox.isChecked():
@@ -819,7 +850,7 @@ class ITRApp(QWidget):
         try:
             target_year = int(year_str.split('-')[0])
             
-            cg_path, fa_path = process_itr_data(target_year, pnl, hold, sbi, intc, out_dir, include_fa=include_fa)
+            cg_path, fa_path = process_itr_data(target_year, pnl, hold, sbi, intc, out_dir, include_fa=include_fa, include_cg=include_cg)
             
             generated_files = []
             if cg_path: generated_files.append(cg_path)
